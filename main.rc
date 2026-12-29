@@ -1,0 +1,98 @@
+#pragma code_page(65001)
+#include "resource.h"
+#include <windows.h>
+
+IDI_APP  ICON "icons/main.ico"
+
+/* Built-in colored folder icons: 2 styles x 20 colors, IDs 2..41 */
+2  ICON "icons/f1_01.ico"
+3  ICON "icons/f1_02.ico"
+4  ICON "icons/f1_03.ico"
+5  ICON "icons/f1_04.ico"
+6  ICON "icons/f1_05.ico"
+7  ICON "icons/f1_06.ico"
+8  ICON "icons/f1_07.ico"
+9  ICON "icons/f1_08.ico"
+10 ICON "icons/f1_09.ico"
+11 ICON "icons/f1_10.ico"
+12 ICON "icons/f1_11.ico"
+13 ICON "icons/f1_12.ico"
+14 ICON "icons/f1_13.ico"
+15 ICON "icons/f1_14.ico"
+16 ICON "icons/f1_15.ico"
+17 ICON "icons/f1_16.ico"
+18 ICON "icons/f1_17.ico"
+19 ICON "icons/f1_18.ico"
+20 ICON "icons/f1_19.ico"
+21 ICON "icons/f1_20.ico"
+22 ICON "icons/f2_01.ico"
+23 ICON "icons/f2_02.ico"
+24 ICON "icons/f2_03.ico"
+25 ICON "icons/f2_04.ico"
+26 ICON "icons/f2_05.ico"
+27 ICON "icons/f2_06.ico"
+28 ICON "icons/f2_07.ico"
+29 ICON "icons/f2_08.ico"
+30 ICON "icons/f2_09.ico"
+31 ICON "icons/f2_10.ico"
+32 ICON "icons/f2_11.ico"
+33 ICON "icons/f2_12.ico"
+34 ICON "icons/f2_13.ico"
+35 ICON "icons/f2_14.ico"
+36 ICON "icons/f2_15.ico"
+37 ICON "icons/f2_16.ico"
+38 ICON "icons/f2_17.ico"
+39 ICON "icons/f2_18.ico"
+40 ICON "icons/f2_19.ico"
+41 ICON "icons/f2_20.ico"
+
+/* 16x16 color swatches for context-menu shortcuts: IDs 42..61 */
+42 ICON "swatches/s00.ico"
+43 ICON "swatches/s01.ico"
+44 ICON "swatches/s02.ico"
+45 ICON "swatches/s03.ico"
+46 ICON "swatches/s04.ico"
+47 ICON "swatches/s05.ico"
+48 ICON "swatches/s06.ico"
+49 ICON "swatches/s07.ico"
+50 ICON "swatches/s08.ico"
+51 ICON "swatches/s09.ico"
+52 ICON "swatches/s10.ico"
+53 ICON "swatches/s11.ico"
+54 ICON "swatches/s12.ico"
+55 ICON "swatches/s13.ico"
+56 ICON "swatches/s14.ico"
+57 ICON "swatches/s15.ico"
+58 ICON "swatches/s16.ico"
+59 ICON "swatches/s17.ico"
+60 ICON "swatches/s18.ico"
+61 ICON "swatches/s19.ico"
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION APP_VERSION_NUM
+ PRODUCTVERSION APP_VERSION_NUM
+ FILEFLAGSMASK 0x3fL
+ FILEFLAGS 0x0L
+ FILEOS VOS__WINDOWS32
+ FILETYPE VFT_APP
+ FILESUBTYPE VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "080404b0"
+        BEGIN
+            VALUE "CompanyName", "ColorFolder"
+            VALUE "FileDescription", "ColorFolder - 彩色文件夹与自定义图标"
+            VALUE "FileVersion", APP_VERSION
+            VALUE "InternalName", "colorfolder"
+            VALUE "LegalCopyright", "Copyright (C) 2026 ColorFolder"
+            VALUE "OriginalFilename", "colorfolder.exe"
+            VALUE "ProductName", "ColorFolder"
+            VALUE "ProductVersion", APP_VERSION
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x804, 1200
+    END
+END
