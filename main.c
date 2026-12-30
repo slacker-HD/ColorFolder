@@ -2,6 +2,7 @@
  * Custom EntryPoint bypasses the CRT. Windows XP compatible.
  */
 #include "main.h"
+#include <commctrl.h>
 #include "config.h"
 #include "ui.h"
 #include "grid.h"
@@ -104,8 +105,10 @@ typedef struct
 {
     WCHAR folder[MAX_PATH];
     WCHAR custom[MAX_PATH];
+    WCHAR infotip[512];
     int index;
     int iconIndex;
+    BOOL hasInfotip;
     BOOL hasReset;
     BOOL hasInstall;
     BOOL hasUninstall;
@@ -218,6 +221,13 @@ static void ParseCli(LPWSTR *argv, int argc, CliArgs *args)
             if (args->iconIndex < 0) args->iconIndex = 0;
             if (usedNext) i++;
         }
+        else if (TakeValue(arg, L"--infotip=", L"--infotip", next, val, MAX_PATH, &usedNext))
+        {
+            WcsCpy(args->infotip, val);
+            args->hasInfotip = TRUE;
+            args->hasAction = TRUE;
+            if (usedNext) i++;
+        }
         else if (WcsCmp(arg, L"--reset") == 0)
         {
             args->hasReset = TRUE;
@@ -277,6 +287,13 @@ static BOOL RunCliActions(const CliArgs *args)
         if (args->hasCustomPath)
         {
             UI_ApplyCustom(args->custom, args->folder);
+            folderAction = TRUE;
+        }
+        if (args->hasInfotip)
+        {
+            Folder_SetInfoTip(args->folder,
+                              args->infotip[0] ? args->infotip : NULL,
+                              err, 256);
             folderAction = TRUE;
         }
     }
@@ -373,7 +390,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrev, LPSTR cmd, int show)
      * desktop.ini changes immediately. Re-launch elevated for one-shot
      * folder modifications when the current token is not elevated. */
     if (!g_app.noElevate && !Shell_IsAdmin() && args.folder[0] != 0 &&
-        (args.hasReset || args.index >= 0 || args.hasCustomPath))
+        (args.hasReset || args.index >= 0 || args.hasCustomPath ||
+         args.hasInfotip))
     {
         if (Shell_RunElevatedArgs(SkipExeArg(GetCommandLineW())))
             return 0;
@@ -425,6 +443,12 @@ void EntryPoint(void)
     int nCmdShow;
     int result;
 
+    {
+        INITCOMMONCONTROLSEX icc;
+        icc.dwSize = sizeof(icc);
+        icc.dwICC = ICC_STANDARD_CLASSES;
+        InitCommonControlsEx(&icc);
+    }
     InitDpiAwareness();
     GetStartupInfoW(&si);
     hInstance = GetModuleHandleW(NULL);

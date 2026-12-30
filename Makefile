@@ -56,7 +56,7 @@ RCS  = main.rc
 ICOS = icons\main.ico
 EXT_SRCS = shellex.c util.c lang.c
 
-BASE_CFLAGS = /nologo /TC /W4 /wd4100 /utf-8 /DUNICODE /D_UNICODE /GS- /Gy /Zc:inline
+BASE_CFLAGS = /nologo /TC /W4 /wd4100 /wd4204 /utf-8 /DUNICODE /D_UNICODE /GS- /Gy /Zc:inline
 MY_CFLAGS   = $(BASE_CFLAGS) $(OPT_FLAGS)
 LIBS = user32.lib kernel32.lib gdi32.lib shell32.lib shlwapi.lib advapi32.lib comctl32.lib comdlg32.lib ole32.lib
 

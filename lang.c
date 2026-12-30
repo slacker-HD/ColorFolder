@@ -36,7 +36,7 @@ static const WCHAR *g_zh[L_COUNT] = {
     L"经典立体",
     L"扁平现代",
     L"应用图标",
-    L"恢复默认",
+    L"恢复默认图标",
     L"自定义图标：",
     L"浏览图标...",
     L"清除",
@@ -47,7 +47,7 @@ static const WCHAR *g_zh[L_COUNT] = {
     L"关于",
     L"退出",
     L"启动 ColorFolder",
-    L"选择文件夹或内置彩色图标，然后点「应用图标」。",
+    L"选择文件夹和颜色/图标后点「应用图标」；悬停提示单独点「应用提示」。",
     L"已应用图标到文件夹。",
     L"已恢复默认文件夹图标。",
     L"请先选择一个目标文件夹。",
@@ -68,6 +68,7 @@ static const WCHAR *g_zh[L_COUNT] = {
     L"  colorfolder.exe --index=<0..39> --folder=<路径> 直接应用内置图标\r\n"
     L"  colorfolder.exe --custom=<图标路径> --icon-index=<序号> --folder=<路径> 应用自定义图标\r\n"
     L"  colorfolder.exe --reset --folder=<路径>       恢复默认图标\r\n"
+    L"  colorfolder.exe --infotip=<文字> --folder=<路径> 设置悬停提示（留空清除）\r\n"
     L"  colorfolder.exe --install / --uninstall        安装 / 卸载右键菜单\r\n"
     L"  colorfolder.exe --refresh                     刷新资源管理器图标",
     L"检测到「%s」属于系统特殊文件夹（如 文档、下载、桌面等）。\r\n"
@@ -95,7 +96,14 @@ static const WCHAR *g_zh[L_COUNT] = {
     L"加载 XP 二级菜单扩展失败（%s，错误 %lu）",
     L"注册 XP 二级菜单失败（HRESULT 0x%08lX）",
     L"图标序号：",
-    L"找不到该图标序号（共 %d 个图标）"
+    L"找不到该图标序号（共 %d 个图标）",
+    L"悬停提示：",
+    L"鼠标悬停在该文件夹上时显示的文字，留空则无提示（点「应用提示」生效）",
+    L"应用提示",
+    L"清除提示",
+    L"已设置文件夹提示文字。",
+    L"已清除文件夹提示文字。",
+    L"悬停提示没有变化。"
 };
 
 static const WCHAR *g_en[L_COUNT] = {
@@ -106,7 +114,7 @@ static const WCHAR *g_en[L_COUNT] = {
     L"Classic",
     L"Flat",
     L"Apply icon",
-    L"Reset default",
+    L"Reset icon",
     L"Custom icon:",
     L"Browse icon...",
     L"Clear",
@@ -117,7 +125,7 @@ static const WCHAR *g_en[L_COUNT] = {
     L"About",
     L"Exit",
     L"Launch ColorFolder",
-    L"Pick a folder and a colored icon, then click Apply icon.",
+    L"Pick a folder and a color/icon, then click Apply icon; hover tips are applied separately.",
     L"Folder icon applied.",
     L"Default folder icon restored.",
     L"Please choose a target folder first.",
@@ -139,6 +147,7 @@ static const WCHAR *g_en[L_COUNT] = {
     L"  colorfolder.exe --index=<0..39> --folder=<path>     apply built-in icon\r\n"
     L"  colorfolder.exe --custom=<icon> --icon-index=<n> --folder=<path> apply custom icon\r\n"
     L"  colorfolder.exe --reset --folder=<path>             restore default icon\r\n"
+    L"  colorfolder.exe --infotip=<text> --folder=<path>    set hover tip (empty clears)\r\n"
     L"  colorfolder.exe --install / --uninstall             install / remove menu\r\n"
     L"  colorfolder.exe --refresh                          refresh Explorer icons",
     L"\"%s\" is a special system folder (Documents, Downloads, Desktop, etc.).\r\n"
@@ -166,7 +175,14 @@ static const WCHAR *g_en[L_COUNT] = {
     L"Failed to load XP submenu extension (%s, error %lu)",
     L"Failed to register XP submenu (HRESULT 0x%08lX)",
     L"Icon index:",
-    L"Icon index not found (%d icon(s) available)"
+    L"Icon index not found (%d icon(s) available)",
+    L"Hover tip:",
+    L"Text shown on hover (leave empty for none; click Apply tip to save)",
+    L"Apply tip",
+    L"Clear tip",
+    L"Folder hover tip set.",
+    L"Folder hover tip cleared.",
+    L"Hover tip unchanged."
 };
 
 const WCHAR *LangText(LangKey key)

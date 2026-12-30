@@ -4,8 +4,10 @@
 
 #include <windows.h>
 
+/* Keep zh-CN and en-US tables in lang.c in the same order as this enum. */
 typedef enum
 {
+    /* Main UI labels and buttons */
     L_APP_TITLE,
     L_TARGET,
     L_BROWSE_DIR,
@@ -24,6 +26,8 @@ typedef enum
     L_ABOUT,
     L_EXIT,
     L_OPEN_UI,
+
+    /* Status bar messages */
     L_STATUS_READY,
     L_STATUS_APPLIED,
     L_STATUS_RESET,
@@ -35,6 +39,8 @@ typedef enum
     L_STATUS_MENU_OK,
     L_STATUS_MENU_REMOVED,
     L_STATUS_REFRESHED,
+
+    /* Dialogs, error messages, shell menu and about box */
     L_ERR_TITLE,
     L_OK_TITLE,
     L_ABOUT_TEXT,
@@ -62,6 +68,15 @@ typedef enum
     L_ERR_SHELLEXT_REG,
     L_ICON_INDEX,
     L_ERR_ICON_INDEX,
+
+    /* Hover tip (InfoTip) field and actions */
+    L_INFOTIP_LABEL,
+    L_INFOTIP_HINT,
+    L_APPLY_TIP,
+    L_CLEAR_TIP,
+    L_STATUS_INFOTIP,
+    L_STATUS_INFOTIP_CLEARED,
+    L_STATUS_TIP_UNCHANGED,
     L_COUNT
 } LangKey;
 

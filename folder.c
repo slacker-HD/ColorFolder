@@ -1,5 +1,5 @@
-/* Folder colorization core: desktop.ini icons and refresh.
- * No CRT. Works from Windows XP through Windows 11.
+/* Folder customization core: desktop.ini icon / hover-tip settings,
+ * custom icon export and Explorer refresh. No CRT, Windows XP through 11.
  */
 #include "main.h"
 #include "folder.h"
@@ -123,6 +123,83 @@ static void HideIni(const WCHAR *ini)
         SetFileAttributesW(ini, a | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM);
 }
 
+/* desktop.ini needs a UTF-16 LE BOM to hold localized strings such as InfoTip
+ * or non-ASCII icon paths on any system locale. WritePrivateProfileStringW
+ * creates ANSI files when the ini is new, so create/convert to Unicode first. */
+static void EnsureUnicodeIni(const WCHAR *ini)
+{
+    HANDLE h;
+    DWORD attr = GetFileAttributesW(ini);
+    BYTE bom[2];
+    DWORD n = 0;
+
+    bom[0] = 0xFF; bom[1] = 0xFE;
+    if (attr != INVALID_FILE_ATTRIBUTES &&
+        (attr & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_READONLY)))
+        SetFileAttributesW(ini, FILE_ATTRIBUTE_NORMAL);
+
+    h = CreateFileW(ini, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                    OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE)
+    {
+        h = CreateFileW(ini, GENERIC_WRITE, 0, NULL, CREATE_NEW,
+                        FILE_ATTRIBUTE_NORMAL, NULL);
+        if (h != INVALID_HANDLE_VALUE)
+        {
+            WriteFile(h, bom, 2, &n, NULL);
+            CloseHandle(h);
+        }
+        return;
+    }
+    if (ReadFile(h, bom, 2, &n, NULL) && n == 2 && bom[0] == 0xFF && bom[1] == 0xFE)
+    {
+        CloseHandle(h);
+        return;
+    }
+    {
+        DWORD size = GetFileSize(h, NULL);
+        char *ansi = NULL;
+        if (size > 0 && size < 65536)
+        {
+            ansi = (char *)HeapAlloc(GetProcessHeap(), 0, size + 1);
+            if (ansi != NULL)
+            {
+                DWORD got = 0;
+                SetFilePointer(h, 0, NULL, FILE_BEGIN);
+                if (ReadFile(h, ansi, size, &got, NULL))
+                {
+                    int wlen;
+                    WCHAR *wide;
+                    ansi[got] = 0;
+                    wlen = MultiByteToWideChar(CP_ACP, 0, ansi, -1, NULL, 0);
+                    wide = (WCHAR *)HeapAlloc(GetProcessHeap(), 0,
+                                              (SIZE_T)wlen * sizeof(WCHAR));
+                    if (wide != NULL && wlen > 0 &&
+                        MultiByteToWideChar(CP_ACP, 0, ansi, -1, wide, wlen) > 0)
+                    {
+                        CloseHandle(h);
+                        h = CreateFileW(ini, GENERIC_WRITE, 0, NULL,
+                                        CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+                        if (h != INVALID_HANDLE_VALUE)
+                        {
+                            WriteFile(h, bom, 2, &n, NULL);
+                            WriteFile(h, wide,
+                                      (DWORD)(wlen - 1) * sizeof(WCHAR), &n, NULL);
+                            CloseHandle(h);
+                        }
+                        HeapFree(GetProcessHeap(), 0, wide);
+                        HeapFree(GetProcessHeap(), 0, ansi);
+                        return;
+                    }
+                    if (wide != NULL) HeapFree(GetProcessHeap(), 0, wide);
+                }
+                HeapFree(GetProcessHeap(), 0, ansi);
+            }
+        }
+    }
+    CloseHandle(h);
+}
+
 /* True when the ini has at least one key=value entry worth keeping. */
 static BOOL IniHasAnyValue(const WCHAR *ini)
 {
@@ -230,6 +307,7 @@ BOOL Folder_GetIcon(const WCHAR *dir, WCHAR *iconFile, int len, int *index)
  * which is why icon changes looked delayed. Ordinal is resolved dynamically
  * so Windows XP (which has a different struct layout) keeps working. */
 #define CF_FCS_FORCEWRITE 0x00000002
+#define CF_FCSM_INFOTIP   0x00000004
 #define CF_FCSM_ICONFILE  0x00000010
 
 typedef struct
@@ -288,6 +366,23 @@ static BOOL ApplyVistaIconSetting(const WCHAR *dir, const WCHAR *iconFile, int i
     return fn(&fcs, dir, CF_FCS_FORCEWRITE) >= 0;
 }
 
+/* Same shell API for InfoTip so Explorer's tooltip cache updates immediately. */
+static BOOL ApplyVistaInfoTip(const WCHAR *dir, const WCHAR *text)
+{
+    PFN_SetFolderCustomSettings fn = GetSetFolderCustomSettings();
+    CF_FOLDERCUSTOMSETTINGS fcs;
+    WCHAR empty[1] = {0};
+
+    if (fn == NULL)
+        return FALSE;
+    ZeroStruct(&fcs, sizeof(fcs));
+    fcs.dwSize = sizeof(fcs);
+    fcs.dwMask = CF_FCSM_INFOTIP;
+    fcs.pszInfoTip = (WCHAR *)((text != NULL) ? text : empty);
+    fcs.cchInfoTip = 0;
+    return fn(&fcs, dir, CF_FCS_FORCEWRITE) >= 0;
+}
+
 /* Shared validation for SetIcon / Reset; returns the folder's SYSTEM state
  * so EnsureValidIni can restore it when desktop.ini ends up empty. */
 static BOOL BeginFolderEdit(const WCHAR *dir, WCHAR *err, int errLen,
@@ -339,6 +434,7 @@ BOOL Folder_SetIcon(const WCHAR *dir, const WCHAR *iconFile, int index,
     MakeIniPath(dir, ini, MAX_PATH);
     if (iconFile != NULL && iconFile[0] != 0)
     {
+        EnsureUnicodeIni(ini);
         IntToW(index, idx);
         MakeIconResource(iconFile, index, res, MAX_PATH + 64);
         if (!WritePrivateProfileStringW(SHELLINFO_SECTION, L"IconResource", res, ini) ||
@@ -368,6 +464,47 @@ BOOL Folder_Reset(const WCHAR *dir, WCHAR *err, int errLen)
     if (!BeginFolderEdit(dir, err, errLen, &wasSystem))
         return FALSE;
     ClearIconKeys(dir, wasSystem);
+    Folder_Refresh(dir);
+    return TRUE;
+}
+
+BOOL Folder_GetInfoTip(const WCHAR *dir, WCHAR *out, int len)
+{
+    WCHAR ini[MAX_PATH];
+    out[0] = 0;
+    if (len <= 0 || !IsDirExists(dir)) return FALSE;
+    MakeIniPath(dir, ini, MAX_PATH);
+    if (!IsFileExists(ini)) return FALSE;
+    GetPrivateProfileStringW(SHELLINFO_SECTION, L"InfoTip", L"",
+                             out, (DWORD)len, ini);
+    return out[0] != 0;
+}
+
+/* Empty or NULL text clears the folder's hover tooltip. */
+BOOL Folder_SetInfoTip(const WCHAR *dir, const WCHAR *text,
+                       WCHAR *err, int errLen)
+{
+    WCHAR ini[MAX_PATH];
+    BOOL wasSystem;
+    const WCHAR *val = (text != NULL && text[0] != 0) ? text : NULL;
+
+    if (!BeginFolderEdit(dir, err, errLen, &wasSystem))
+        return FALSE;
+    MakeIniPath(dir, ini, MAX_PATH);
+    if (val != NULL)
+        EnsureUnicodeIni(ini);
+    if (!WritePrivateProfileStringW(SHELLINFO_SECTION, L"InfoTip", val, ini))
+    {
+        if (err != NULL && errLen > 0)
+            WcsCpy(err, UI(L_STATUS_ERR_WRITE));
+        return FALSE;
+    }
+    ApplyVistaInfoTip(dir, val);
+    /* The shell caches localized copies of InfoTip in .A/.W sections and may
+     * leave an old encoded value behind when the tip is changed or cleared. */
+    WritePrivateProfileStringW(L".ShellClassInfo.A", L"InfoTip", NULL, ini);
+    WritePrivateProfileStringW(L".ShellClassInfo.W", L"InfoTip", NULL, ini);
+    EnsureValidIni(dir, ini, wasSystem);
     Folder_Refresh(dir);
     return TRUE;
 }

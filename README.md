@@ -1,15 +1,12 @@
 # ColorFolder
 
-版本：0.0.2
+版本：0.0.3
 
-参考 Folcolor 实现的彩色文件夹与自定义图标工具，采用与 [CursorSet](https://www.hudi.site) 一致的 nmake/Makefile 构建方式。
+参考 Folcolor 实现的彩色文件夹与自定义图标工具。
 
-- 单文件运行，无额外运行库依赖，兼容 Windows XP 及以后所有版本
-- 支持 Windows XP 及以后所有版本（x86 子系统 `5.01`）
+- 单文件运行，无额外运行库依赖，兼容 Windows XP 及以后所有版本（x86 子系统 `5.01`）
 - 主界面单实例：重复启动只把已有窗口还原并置顶（并同步 `--folder` 目标目录）；右键快捷项与命令行动作执行完即退出，无托盘图标
 - 自绘 Fluent / WinForms 风格现代界面，支持 DPI 缩放、最大化与手动调整窗口时控件随动
-- 自绘现代消息框与关于对话框（关于对话框保留系统标题栏，内含「打开主页」入口）
-- 内置图标优先高清：2048 画布 8 倍超采样绘制，含 16/24/32/48 BMP 与无损 256 PNG 条目；x86 release 约 1.2 MB，运行时私有内存约 3.2 MB
 
 ## 功能
 
@@ -42,10 +39,9 @@ Makefile 使用 `/GS- /Gy /Zc:inline`，release 启用 `/O1 /GL /LTCG /FIXED /OP
 
 1. 在「目标文件夹」选择或输入要修改的文件夹（也可从右键菜单「启动 ColorFolder」带入当前文件夹）
 2. 选择样式与颜色，或点「浏览图标...」选择自定义图标；选择 `.exe` / `.dll` 后可用「图标序号」旁的 `<` / `>` 切换文件内的多个图标
-3. 点「应用图标」生效；「恢复默认」还原系统图标
-4. 底部「安装右键菜单 / 卸载右键菜单」管理右键集成，「刷新图标」通知资源管理器重读图标
-
-「关于」对话框显示版本、命令行用法与「打开主页」按钮（`https://www.hudi.site`）。
+3. 「悬停提示」直接在输入框内填写，空输入框显示灰色 hint 说明用途；留空则无提示，填写则显示提示文字。点「应用提示」或按 Enter 生效，「清除提示」移除提示，Esc 还原为当前已生效内容
+4. 点「应用图标」生效所选图标，「恢复默认图标」只还原系统图标；图标与提示两组操作互不干扰
+5. 底部「安装右键菜单 / 卸载右键菜单」管理右键集成，「刷新图标」通知资源管理器重读图标
 
 ### 命令行
 
@@ -58,6 +54,7 @@ Makefile 使用 `/GS- /Gy /Zc:inline`，release 启用 `/O1 /GL /LTCG /FIXED /OP
 | `--custom=<图标路径>` | 应用自定义图标（`.ico` / `.exe` / `.dll`，自动部署到 `custom\`） |
 | `--icon-index=<序号>` | 配合 `--custom` 选择 `.exe` / `.dll` 内的第 N 个图标组（从 0 开始，默认 0） |
 | `--reset` | 恢复默认文件夹图标 |
+| `--infotip=<文字>` | 设置文件夹悬停提示文字；留空则清除 |
 | `--install` | 安装资源管理器右键菜单（HKLM，需要管理员权限） |
 | `--uninstall` | 卸载右键菜单并清理 HKCU 旧项 |
 | `--refresh` | 通知资源管理器刷新图标 |
@@ -95,7 +92,8 @@ XP/Vista 不支持 Win7 才引入的 `SubCommands` 静态注册表级联菜单�
 ## 实现原理
 
 - 图标写入目标文件夹的 `desktop.ini`：`[.ShellClassInfo]` 的 `IconResource`（Vista+ 的 `路径,索引` 格式）与 `IconFile` / `IconIndex`（XP 兼容格式）。写入后显式确保目录带 `FILE_ATTRIBUTE_SYSTEM`（部分 Windows 版本上 `PathMakeSystemFolderW` 不会设置该位，`desktop.ini` 将不生效）。
-- 不提供文件夹名称文字颜色：`[ExtShellFolderViews]` 的 `IconArea_Text` 仅在 Windows XP 有效，Vista 及之后的资源管理器已忽略该字段（Folcolor 同样不提供此功能）。
+- 悬停提示写入 `[.ShellClassInfo]` 的 `InfoTip`，XP ~ Win11 均有效；`desktop.ini` 统一保持 UTF-16 LE（带 BOM）编码，避免中文提示文字在记事本默认 UTF-8 无 BOM 情况下乱码。Vista+ 同时用 `FCSM_INFOTIP` 同步 Explorer 缓存，修改后立即生效。
+- 不提供文件夹名称文字颜色与背景图片：`[ExtShellFolderViews]` / `[{BE098140-...}]` 的 `IconArea_Text`、`IconArea_Image` 仅在 Windows XP 有效，Vista 及之后的资源管理器已忽略这些字段。
 - **Vista+ 通过 `SHGetSetFolderCustomSettings`（shell32.dll 序号 709，`FCS_FORCEWRITE` + `FCSM_ICONFILE`）设置图标**：这是资源管理器「属性 → 自定义 → 更改图标」使用的官方 API，会同步失效 Explorer 内部的文件夹设置缓存。直接手写 `desktop.ini` 会让该缓存保留数秒，造成「过一会才显示」的延迟；经序号动态解析，Windows XP 仍走直接写 `desktop.ini` 的兼容路径。
 - 修改后执行强制刷新组合：`SHChangeNotify(SHCNE_ASSOCCHANGED)`（Folcolor 同款）→ `SHCNE_UPDATEITEM` / `SHCNE_UPDATEDIR`（`SHCNF_FLUSHNOWAIT`）→ 向所有 `CabinetWClass` 窗口与桌面（`GetShellWindow()`）发送 `WM_COMMAND 41504`（文件夹选项「应用」刷新）与 `28931`（视图刷新）→ 广播 `WM_SETTINGCHANGE`。无需重启 explorer.exe，一次性进程也不阻塞等待。
 - 图标资源 ID：`1` = 应用图标，`2..41` = 40 个内置图标（Windows 图标索引 `ICON_INDEX(i) = i + 1`），`42..61` = 20 个色块（右键菜单用）。内置图标与色块均由 2048 画布 8 倍超采样绘制，ICO 含 16/24/32/48 32bpp BMP 条目兼容 XP 与高分屏小尺寸视图，256×256 无损 PNG 条目供 Vista+ 高质量缩放。
@@ -122,7 +120,3 @@ main.rc / resource.h / icons.h  资源定义与图标索引映射
 icons/            40 个内置彩色图标 + main.ico（应用图标）
 swatches/         20 个多尺寸色块图标
 ```
-
-## 主页
-
-https://www.hudi.site

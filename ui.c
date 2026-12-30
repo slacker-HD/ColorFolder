@@ -1,4 +1,9 @@
-/* Main UI window: modern Fluent-style card layout. */
+/* Main UI window: modern Fluent-style card layout. No CRT, Windows XP+.
+ *
+ * CalcLayout computes the shared UiLayout geometry used by both control
+ * placement (LayoutUi/BuildUi) and custom painting (PaintShell).
+ * Icon actions and hover-tip actions are kept independent.
+ */
 #include <stddef.h>
 #include "main.h"
 #include "ui.h"
@@ -21,10 +26,67 @@
 #define CELL_H 56
 
 #define S(x) Theme_Scale(x)
+#ifndef EM_SETCUEBANNER
+#define EM_SETCUEBANNER 0x1501
+#endif
 
+/* Shared layout geometry: single source of truth for coordinates. */
+typedef struct
+{
+    int px, pw, ph;
+    int c1y, c1h;
+    int c2x, c2y, c2w, c2h;
+    int c3x, c3y, c3w, c3h;
+    int bottomY, bottomH;
+    int gridX, gridY, gridW, gridH;
+    int tipFieldW;
+    int shellX, refreshX;
+} UiLayout;
+
+static void CalcLayout(int cw, int ch, UiLayout *L)
+{
+    int px = S(16), ph = S(72), c1h = S(152);
+    int c1y = ph + S(16);
+    int bottomH = S(40), bottomY = ch - bottomH - S(16);
+    int c2y = c1y + c1h + S(16);
+    int c2h = bottomY - c2y - S(16);
+    int c3w = S(300), c2w = cw - 2 * px - c3w - S(16);
+
+    if (c2h < S(240)) { c2h = S(240); bottomY = c2y + c2h + S(16); }
+    if (c2w < S(360)) c2w = S(360);
+    L->px = px; L->pw = cw - 2 * px; L->ph = ph;
+    L->c1y = c1y; L->c1h = c1h;
+    L->c2x = px; L->c2y = c2y; L->c2w = c2w; L->c2h = c2h;
+    L->c3x = px + c2w + S(16); L->c3y = c2y; L->c3w = c3w; L->c3h = c2h;
+    L->bottomY = bottomY; L->bottomH = bottomH;
+    L->gridX = L->c2x + S(16);
+    L->gridY = L->c2y + S(120);
+    L->gridW = L->c2w - S(32);
+    L->gridH = L->c2h - S(136);
+    /* Hover-tip input stops before the two tip action buttons. */
+    L->tipFieldW = L->pw - S(218);
+    if (L->tipFieldW < S(160)) L->tipFieldW = S(160);
+    L->refreshX = L->px + L->pw - S(16) - S(92);
+    L->shellX = L->refreshX - S(8) - S(140);
+}
+
+/* UI state */
 static HICON s_previewIcon = NULL;
 static HICON s_headerIcon = NULL;
 static BOOL s_classRegistered = FALSE;
+static WNDPROC s_origTipEditProc = NULL;
+static BOOL s_tipLoading = FALSE;
+static BOOL s_tipFocused = FALSE;
+static WCHAR s_committedTip[512];
+
+/* Forward declarations */
+static void UpdateIconPathLabel(HWND hwnd);
+static void UpdateIconIndexLabel(HWND hwnd);
+static void UpdatePreview(HWND hwnd);
+static void SyncSelectionFromUi(HWND hwnd);
+static void LoadInfoTipField(HWND hwnd);
+static void SetStatusKey(LangKey key);
+static BOOL ElevateGuiAction(const WCHAR *params);
 
 /* LoadImageW with LR_LOADFROMFILE only handles standalone .ico files; PE
  * executables and DLLs store icon groups and require ExtractIconExW (the same
@@ -138,7 +200,180 @@ static void SetStatusKey(LangKey key)
     g_app.statusKey = (int)key;
 }
 
-static void UpdateIconPathLabel(HWND hwnd);
+/* Apply the edited hover tip only; never touches the folder icon. */
+static BOOL ApplyInfoTip(HWND hwnd, WCHAR *err, int errLen)
+{
+    HWND edit;
+    WCHAR tip[512];
+
+    if (s_tipLoading || hwnd == NULL || !IsWindow(hwnd) || g_app.targetDir[0] == 0)
+        return TRUE;
+    edit = GetDlgItem(hwnd, IDC_INFOTIP_EDIT);
+    if (edit == NULL) return TRUE;
+    tip[0] = 0;
+    GetWindowTextW(edit, tip, 512);
+    if (WcsCmp(tip, s_committedTip) == 0) return TRUE;
+    if (Folder_SetInfoTip(g_app.targetDir, tip[0] ? tip : NULL, err, errLen))
+    {
+        WcsCpy(s_committedTip, tip);
+        return TRUE;
+    }
+    return FALSE;
+}
+
+static void ApplyTipAction(HWND hwnd)
+{
+    WCHAR err[256], tip[512], tipArg[512], cmd[1024];
+    HWND edit;
+    int i;
+
+    if (g_app.targetDir[0] == 0)
+    {
+        SetStatusKey(L_STATUS_NO_FOLDER);
+        return;
+    }
+    edit = GetDlgItem(hwnd, IDC_INFOTIP_EDIT);
+    tip[0] = 0;
+    if (edit != NULL) GetWindowTextW(edit, tip, 512);
+    if (WcsCmp(tip, s_committedTip) == 0)
+    {
+        SetStatusKey(L_STATUS_TIP_UNCHANGED);
+        return;
+    }
+    for (i = 0; i < 511 && tip[i] != 0; i++)
+        tipArg[i] = (tip[i] == L'"') ? L'\'' : tip[i];
+    tipArg[i] = 0;
+    if (!g_app.noElevate && !Shell_IsAdmin())
+    {
+        wsprintfW(cmd, L"--infotip=\"%s\" --folder=\"%s\"", tipArg, g_app.targetDir);
+        if (ElevateGuiAction(cmd))
+        {
+            WcsCpy(s_committedTip, tip);
+            SetStatusKey(tip[0] ? L_STATUS_INFOTIP : L_STATUS_INFOTIP_CLEARED);
+            return;
+        }
+    }
+    if (ApplyInfoTip(hwnd, err, 256))
+        SetStatusKey(tip[0] ? L_STATUS_INFOTIP : L_STATUS_INFOTIP_CLEARED);
+    else
+    {
+        UI_SetStatus(err);
+        Dlg_Message(hwnd, UI(L_ERR_TITLE), err, DLG_WARN, DLG_OK);
+    }
+}
+
+static void ClearTipAction(HWND hwnd)
+{
+    WCHAR err[256], cmd[1024];
+    HWND edit = GetDlgItem(hwnd, IDC_INFOTIP_EDIT);
+
+    if (g_app.targetDir[0] == 0)
+    {
+        SetStatusKey(L_STATUS_NO_FOLDER);
+        return;
+    }
+    s_tipLoading = TRUE;
+    if (edit != NULL) SetWindowTextW(edit, L"");
+    s_tipLoading = FALSE;
+    if (s_committedTip[0] == 0)
+    {
+        SetStatusKey(L_STATUS_INFOTIP_CLEARED);
+        return;
+    }
+    if (!g_app.noElevate && !Shell_IsAdmin())
+    {
+        wsprintfW(cmd, L"--infotip= --folder=\"%s\"", g_app.targetDir);
+        if (ElevateGuiAction(cmd))
+        {
+            s_committedTip[0] = 0;
+            SetStatusKey(L_STATUS_INFOTIP_CLEARED);
+            return;
+        }
+    }
+    if (Folder_SetInfoTip(g_app.targetDir, NULL, err, 256))
+    {
+        s_committedTip[0] = 0;
+        SetStatusKey(L_STATUS_INFOTIP_CLEARED);
+    }
+    else
+    {
+        UI_SetStatus(err);
+        Dlg_Message(hwnd, UI(L_ERR_TITLE), err, DLG_WARN, DLG_OK);
+    }
+}
+
+static LRESULT CALLBACK TipEditProc(HWND edit, UINT msg, WPARAM wp, LPARAM lp)
+{
+    HWND parent = GetParent(edit);
+    if (msg == WM_KEYDOWN)
+    {
+        if (wp == VK_RETURN)
+        {
+            SendMessageW(parent, WM_COMMAND,
+                         MAKEWPARAM(IDC_BTN_APPLY_TIP, 0),
+                         (LPARAM)GetDlgItem(parent, IDC_BTN_APPLY_TIP));
+            return 0;
+        }
+        if (wp == VK_ESCAPE)
+        {
+            s_tipLoading = TRUE;
+            SetWindowTextW(edit, s_committedTip);
+            s_tipLoading = FALSE;
+            return 0;
+        }
+    }
+    else if (msg == WM_SETFOCUS)
+    {
+        LRESULT r = CallWindowProcW(s_origTipEditProc, edit, msg, wp, lp);
+        s_tipFocused = TRUE;
+        InvalidateRect(edit, NULL, FALSE);
+        InvalidateRect(parent, NULL, FALSE);
+        return r;
+    }
+    else if (msg == WM_KILLFOCUS)
+    {
+        s_tipFocused = FALSE;
+        InvalidateRect(parent, NULL, FALSE);
+    }
+    else if (msg == WM_ERASEBKGND)
+        return TRUE;
+    else if (msg == WM_PAINT)
+    {
+        LRESULT r = CallWindowProcW(s_origTipEditProc, edit, msg, wp, lp);
+        HDC dc = GetDC(edit);
+        RECT rc, edge;
+        HBRUSH bg = Theme_Brush(Theme_Color(C_SUBTLE_BG));
+        GetClientRect(edit, &rc);
+        /* Borderless EDIT draws a dotted focus rectangle inside its edges;
+         * cover it so only the rounded focus border of the card is visible. */
+        edge = rc; edge.bottom = rc.top + 1;
+        FillRect(dc, &edge, bg);
+        edge = rc; edge.top = rc.bottom - 1;
+        FillRect(dc, &edge, bg);
+        edge = rc; edge.right = rc.left + 1;
+        FillRect(dc, &edge, bg);
+        edge = rc; edge.left = rc.right - 1;
+        FillRect(dc, &edge, bg);
+        ReleaseDC(edit, dc);
+        return r;
+    }
+    return CallWindowProcW(s_origTipEditProc, edit, msg, wp, lp);
+}
+
+static void LoadInfoTipField(HWND hwnd)
+{
+    WCHAR tip[512];
+    HWND edit = GetDlgItem(hwnd, IDC_INFOTIP_EDIT);
+
+    tip[0] = 0;
+    if (g_app.targetDir[0] != 0)
+        Folder_GetInfoTip(g_app.targetDir, tip, 512);
+    s_tipLoading = TRUE;
+    SetWindowTextW(edit, tip);
+    s_tipLoading = FALSE;
+    WcsCpy(s_committedTip, tip);
+    InvalidateRect(edit, NULL, FALSE);
+}
 
 void UI_SetTarget(const WCHAR *dir)
 {
@@ -148,7 +383,10 @@ void UI_SetTarget(const WCHAR *dir)
 
     WcsCpy(g_app.targetDir, dir);
     if (hwnd != NULL)
+    {
         Theme_SetButtonText(GetDlgItem(hwnd, IDC_DIR_EDIT), dir);
+        LoadInfoTipField(hwnd);
+    }
 
     if (Folder_GetIcon(dir, iconFile, MAX_PATH, &idx))
     {
@@ -173,6 +411,11 @@ void UI_RefreshStrings(void)
     Theme_SetButtonText(GetDlgItem(hwnd, IDC_DIR_EDIT),
                         g_app.targetDir[0] ? g_app.targetDir : UI(L_DIR_PLACEHOLDER));
     Theme_SetButtonText(GetDlgItem(hwnd, IDC_BTN_BROWSE_DIR), UI(L_BROWSE_DIR));
+    SendMessageW(GetDlgItem(hwnd, IDC_INFOTIP_EDIT),
+                 EM_SETCUEBANNER, TRUE, (LPARAM)UI(L_INFOTIP_HINT));
+    Theme_SetButtonText(GetDlgItem(hwnd, IDC_BTN_APPLY_TIP), UI(L_APPLY_TIP));
+    Theme_SetButtonText(GetDlgItem(hwnd, IDC_BTN_CLEAR_TIP), UI(L_CLEAR_TIP));
+    LoadInfoTipField(hwnd);
     for (i = 0; i < STYLE_COUNT; i++)
         Theme_SetButtonText(GetDlgItem(hwnd, IDC_STYLE_BASE + i), StyleName(i));
     Theme_SetButtonText(GetDlgItem(hwnd, IDC_BTN_BROWSE_ICON), UI(L_BROWSE_ICON));
@@ -235,9 +478,8 @@ static void BrowseCustomIcon(HWND hwnd)
     src[0] = 0;
     if (!GetOpenFileNameW(&ofn))
         return;
-    /* Only validate file existence and extension here: icon extraction can
-     * fail in restricted launch contexts while Explorer still resolves the
-     * icon fine, so never block a valid .ico/.exe/.dll on preview failure. */
+    /* Deploy one icon to validate the file; Folder_DeployCustomIcon falls
+     * back to the original path if writing to custom\ is blocked. */
     count = Folder_CountExeIcons(src);
     if (count == 0 || !Folder_DeployCustomIcon(src, 0, dst, MAX_PATH))
     {
@@ -412,33 +654,6 @@ void UI_ApplyCustom(const WCHAR *iconPath, const WCHAR *dir)
                     DLG_WARN, DLG_OK);
 }
 
-typedef struct
-{
-    int px, pw, ph;
-    int c1y, c1h;
-    int c2x, c2y, c2w, c2h;
-    int c3x, c3y, c3w, c3h;
-    int bottomY, bottomH;
-} UiLayout;
-
-static void CalcLayout(int cw, int ch, UiLayout *L)
-{
-    int px = S(16), ph = S(72), c1h = S(88);
-    int c1y = ph + S(16);
-    int bottomH = S(40), bottomY = ch - bottomH - S(16);
-    int c2y = c1y + c1h + S(16);
-    int c2h = bottomY - c2y - S(16);
-    int c3w = S(300), c2w = cw - 2 * px - c3w - S(16);
-
-    if (c2h < S(240)) { c2h = S(240); bottomY = c2y + c2h + S(16); }
-    if (c2w < S(360)) c2w = S(360);
-    L->px = px; L->pw = cw - 2 * px; L->ph = ph;
-    L->c1y = c1y; L->c1h = c1h;
-    L->c2x = px; L->c2y = c2y; L->c2w = c2w; L->c2h = c2h;
-    L->c3x = px + c2w + S(16); L->c3y = c2y; L->c3w = c3w; L->c3h = c2h;
-    L->bottomY = bottomY; L->bottomH = bottomH;
-}
-
 static void Place(HWND hwnd, int id, int x, int y, int w, int h)
 {
     HWND c = GetDlgItem(hwnd, id);
@@ -450,8 +665,9 @@ static void LayoutUi(HWND hwnd, int cw, int ch)
 {
     UiLayout L;
     int i, segW = S(110), segH = S(30);
-    int aboutX, langX, refreshX, shellX;
+    int aboutX, langX;
     int pathY, browseY, applyY, resetBtnY, indexY;
+    int tipBtnW, tipBtnH, tipBtnY, applyTipX, clearTipX;
 
     CalcLayout(cw, ch, &L);
 
@@ -466,13 +682,19 @@ static void LayoutUi(HWND hwnd, int cw, int ch)
           L.pw - S(202), S(30));
     Place(hwnd, IDC_BTN_BROWSE_DIR, L.px + L.pw - S(170), L.c1y + S(46),
           S(154), S(30));
+    tipBtnW = S(84); tipBtnH = S(24); tipBtnY = L.c1y + S(115);
+    applyTipX = L.px + L.pw - S(20) - tipBtnW;
+    clearTipX = applyTipX - S(6) - tipBtnW;
+    Place(hwnd, IDC_INFOTIP_EDIT, L.px + S(46) + 2, L.c1y + S(120),
+          clearTipX - S(10) - (L.px + S(46) + 2), S(20));
+    Place(hwnd, IDC_BTN_APPLY_TIP, applyTipX, tipBtnY, tipBtnW, tipBtnH);
+    Place(hwnd, IDC_BTN_CLEAR_TIP, clearTipX, tipBtnY, tipBtnW, tipBtnH);
 
     /* card 2: segmented styles + elastic icon grid */
     for (i = 0; i < STYLE_COUNT; i++)
         Place(hwnd, IDC_STYLE_BASE + i,
               L.c2x + S(16) + i * (segW + S(4)), L.c2y + S(75), segW, segH);
-    Place(hwnd, IDC_GRID, L.c2x + S(16), L.c2y + S(120),
-          L.c2w - S(32), L.c2h - S(136));
+    Place(hwnd, IDC_GRID, L.gridX, L.gridY, L.gridW, L.gridH);
 
     /* card 3: elastic preview well, controls anchored to bottom */
     resetBtnY = L.c3y + L.c3h - S(48);
@@ -490,10 +712,8 @@ static void LayoutUi(HWND hwnd, int cw, int ch)
     Place(hwnd, IDC_BTN_RESET, L.c3x + S(16), resetBtnY, L.c3w - S(32), S(32));
 
     /* bottom toolbar */
-    refreshX = L.px + L.pw - S(16) - S(92);
-    shellX = refreshX - S(8) - S(140);
-    Place(hwnd, IDC_BTN_REFRESH, refreshX, L.bottomY + S(5), S(92), S(30));
-    Place(hwnd, IDC_BTN_SHELL, shellX, L.bottomY + S(5), S(140), S(30));
+    Place(hwnd, IDC_BTN_REFRESH, L.refreshX, L.bottomY + S(5), S(92), S(30));
+    Place(hwnd, IDC_BTN_SHELL, L.shellX, L.bottomY + S(5), S(140), S(30));
 }
 
 static void DrawLabel(HDC dc, const WCHAR *text, int x, int y, int w,
@@ -510,13 +730,37 @@ static void DrawLabel(HDC dc, const WCHAR *text, int x, int y, int w,
     SelectObject(dc, old);
 }
 
+/* Small speech-bubble glyph for the hover-tip field, aligned with the folder
+ * glyph of the path bar above. */
+static void DrawTipGlyph(HDC dc, int x, int y, int size)
+{
+    HBRUSH primary = Theme_Brush(Theme_Color(C_PRIMARY));
+    HBRUSH white = Theme_Brush(RGB(255, 255, 255));
+    RECT r;
+    Theme_RoundRect(dc, x, y, size, size - Theme_Scale(2),
+                    Theme_Scale(3), Theme_Color(C_PRIMARY), THEME_NONE);
+    r.left = x + Theme_Scale(3);
+    r.top = y + size - Theme_Scale(3);
+    r.right = r.left + Theme_Scale(4);
+    r.bottom = y + size + Theme_Scale(1);
+    FillRect(dc, &r, primary);
+    r.left = x + Theme_Scale(3);
+    r.right = x + size - Theme_Scale(3);
+    r.top = y + Theme_Scale(4);
+    r.bottom = r.top + 1;
+    FillRect(dc, &r, white);
+    r.top += Theme_Scale(3);
+    r.bottom = r.top + 1;
+    FillRect(dc, &r, white);
+}
+
 static void PaintShell(HWND hwnd)
 {
     PAINTSTRUCT ps;
     HDC dc = BeginPaint(hwnd, &ps);
     RECT rc;
     UiLayout L;
-    int previewY, previewH, shellX, refreshX;
+    int previewY, previewH;
 
     GetClientRect(hwnd, &rc);
     CalcLayout(rc.right, rc.bottom, &L);
@@ -543,6 +787,12 @@ static void PaintShell(HWND hwnd)
 
     /* card titles */
     DrawLabel(dc, UI(L_TARGET), L.px + S(16), L.c1y + S(10), S(300), 10, 1, Theme_Color(C_TEXT));
+    DrawLabel(dc, UI(L_INFOTIP_LABEL), L.px + S(16), L.c1y + S(86),
+              S(300), 9, 0, Theme_Color(C_MUTED));
+    Theme_RoundRect(dc, L.px + S(16), L.c1y + S(112), L.tipFieldW, S(30),
+                    Theme_Scale(6), Theme_Color(C_SUBTLE_BG),
+                    s_tipFocused ? Theme_Color(C_PRIMARY) : Theme_Color(C_BORDER));
+    DrawTipGlyph(dc, L.px + S(26), L.c1y + S(120), S(14));
     DrawLabel(dc, UI(L_APPLY), L.c2x + S(16), L.c2y + S(12), S(260), 10, 1, Theme_Color(C_TEXT));
     DrawLabel(dc, UI(L_CUSTOM_ICON), L.c3x + S(16), L.c3y + S(12), S(260), 10, 1, Theme_Color(C_TEXT));
     DrawLabel(dc, UI(L_STYLE), L.c2x + S(16), L.c2y + S(49), S(60), 9, 0, Theme_Color(C_MUTED));
@@ -567,15 +817,13 @@ static void PaintShell(HWND hwnd)
               S(76), 9, 0, Theme_Color(C_MUTED));
 
     /* status dot + text */
-    refreshX = L.px + L.pw - S(16) - S(92);
-    shellX = refreshX - S(8) - S(140);
     {
         int sy = L.bottomY + S(15);
         RECT dot = {L.px + S(16), sy, L.px + S(22), sy + S(6)};
         FillRect(dc, &dot, Theme_Brush(Theme_Color(C_PRIMARY)));
         DrawLabel(dc, g_app.statusText[0] ? g_app.statusText : UI(L_STATUS_READY),
                   L.px + S(30), L.bottomY + S(8),
-                  (shellX > L.px + S(48)) ? shellX - L.px - S(60) : S(100),
+                  (L.shellX > L.px + S(48)) ? L.shellX - L.px - S(60) : S(100),
                   9, 0, Theme_Color(C_MUTED));
     }
     EndPaint(hwnd, &ps);
@@ -601,6 +849,24 @@ static void BuildUi(HWND hwnd)
                        UI(L_DIR_PLACEHOLDER), BTN_PATH, 0);
     Theme_CreateButton(hwnd, 0, 0, 1, 1, IDC_BTN_BROWSE_DIR,
                        UI(L_BROWSE_DIR), BTN_PRIMARY, 0);
+    {
+        HWND edit = CreateWindowExW(0, L"EDIT", L"",
+                                    WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
+                                    0, 0, 1, 1, hwnd, (HMENU)(UINT_PTR)IDC_INFOTIP_EDIT,
+                                    g_app.hInst, NULL);
+        if (edit != NULL)
+        {
+            SendMessageW(edit, WM_SETFONT, (WPARAM)Theme_Font(9, 0), TRUE);
+            SendMessageW(edit, EM_SETMARGINS, EC_LEFTMARGIN, 0);
+            SendMessageW(edit, EM_SETCUEBANNER, TRUE, (LPARAM)UI(L_INFOTIP_HINT));
+            s_origTipEditProc = (WNDPROC)SetWindowLongPtrW(
+                edit, GWLP_WNDPROC, (LONG_PTR)TipEditProc);
+        }
+    }
+    Theme_CreateButton(hwnd, 0, 0, 1, 1, IDC_BTN_APPLY_TIP,
+                       UI(L_APPLY_TIP), BTN_PRIMARY, 0);
+    Theme_CreateButton(hwnd, 0, 0, 1, 1, IDC_BTN_CLEAR_TIP,
+                       UI(L_CLEAR_TIP), BTN_NORMAL, 0);
     for (i = 0; i < STYLE_COUNT; i++)
     {
         ThemeBtnStyle seg = (i == 0) ? BTN_SEG_LEFT :
@@ -608,8 +874,7 @@ static void BuildUi(HWND hwnd)
         Theme_CreateButton(hwnd, 0, 0, 1, 1, IDC_STYLE_BASE + i,
                            UI(L_STYLE_CLASSIC + i), seg, 0);
     }
-    Grid_Create(hwnd, L.c2x + S(16), L.c2y + S(120),
-                L.c2w - S(32), L.c2h - S(136), IDC_GRID);
+    Grid_Create(hwnd, L.gridX, L.gridY, L.gridW, L.gridH, IDC_GRID);
     Theme_CreateButton(hwnd, 0, 0, 1, 1, IDC_BTN_ICON_PREV, L"<", BTN_NORMAL, 0);
     Theme_CreateButton(hwnd, 0, 0, 1, 1, IDC_BTN_ICON_INDEX, L"0 / 0", BTN_NORMAL, 0);
     Theme_CreateButton(hwnd, 0, 0, 1, 1, IDC_BTN_ICON_NEXT, L">", BTN_NORMAL, 0);
@@ -640,7 +905,85 @@ static void BuildUi(HWND hwnd)
     UpdateIconIndexLabel(hwnd);
     Theme_SetButtonText(GetDlgItem(hwnd, IDC_DIR_EDIT),
                         g_app.targetDir[0] ? g_app.targetDir : UI(L_DIR_PLACEHOLDER));
+    LoadInfoTipField(hwnd);
     LayoutUi(hwnd, rc.right, rc.bottom);
+}
+
+/* --- UI actions (called from UiProc's WM_COMMAND dispatcher) --- */
+
+/* Highlight a built-in icon across style buttons, grid and preview. */
+static void SelectBuiltin(HWND hwnd, int sel)
+{
+    int i;
+    g_app.style = sel / COLOR_COUNT;
+    g_app.color = sel % COLOR_COUNT;
+    g_app.selIndex = sel;
+    for (i = 0; i < STYLE_COUNT; i++)
+        Theme_SetButtonChecked(GetDlgItem(hwnd, IDC_STYLE_BASE + i),
+                               (i == g_app.style));
+    Grid_SetSelected(GetDlgItem(hwnd, IDC_GRID), sel);
+    UpdatePreview(hwnd);
+}
+
+/* Drop the session-only custom icon and return to the built-in selection. */
+static void ClearCustomIcon(HWND hwnd)
+{
+    g_app.customIcon[0] = 0;
+    g_app.customSource[0] = 0;
+    g_app.iconIndex = 0;
+    g_app.iconCount = 0;
+    SelectBuiltin(hwnd, g_app.style * COLOR_COUNT + g_app.color);
+    UpdateIconPathLabel(hwnd);
+    UpdateIconIndexLabel(hwnd);
+    Config_Save();
+}
+
+/* Restore the folder's default icon only; never modifies the hover tip. */
+static void ResetIconAction(HWND hwnd)
+{
+    WCHAR err[512];
+    if (g_app.targetDir[0] == 0)
+    {
+        SetStatusKey(L_STATUS_NO_FOLDER);
+        return;
+    }
+    if (!g_app.noElevate && !Shell_IsAdmin())
+    {
+        WCHAR cmd[1024];
+        wsprintfW(cmd, L"--reset --folder=\"%s\"", g_app.targetDir);
+        if (ElevateGuiAction(cmd))
+        {
+            SetStatusKey(L_STATUS_RESET);
+            return;
+        }
+    }
+    if (Folder_Reset(g_app.targetDir, err, 256))
+        SetStatusKey(L_STATUS_RESET);
+    else
+        UI_SetStatus(err);
+}
+
+/* Install or uninstall the Explorer context menu (admin via elevation). */
+static void ToggleShellMenu(HWND hwnd)
+{
+    WCHAR err[512];
+    if (Shell_MenuInstalled())
+    {
+        if (Dlg_Message(hwnd, UI(L_APP_TITLE), UI(L_CONFIRM_UNINSTALL),
+                        DLG_QUESTION, DLG_YESNO) == IDYES)
+        {
+            Shell_UninstallMenu(err, 512);
+            SetStatusKey(L_STATUS_MENU_REMOVED);
+            Theme_SetButtonText(GetDlgItem(hwnd, IDC_BTN_SHELL), UI(L_INSTALL_MENU));
+        }
+    }
+    else if (Shell_InstallMenu(err, 512))
+    {
+        SetStatusKey(L_STATUS_MENU_OK);
+        Theme_SetButtonText(GetDlgItem(hwnd, IDC_BTN_SHELL), UI(L_UNINSTALL_MENU));
+    }
+    else
+        Dlg_Message(hwnd, UI(L_ERR_TITLE), err, DLG_WARN, DLG_OK);
 }
 
 static LRESULT CALLBACK UiProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
@@ -656,6 +999,12 @@ static LRESULT CALLBACK UiProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 
     case WM_ERASEBKGND:
         return TRUE;
+
+    case WM_CTLCOLOREDIT:
+        SetBkMode((HDC)wp, TRANSPARENT);
+        SetBkColor((HDC)wp, Theme_Color(C_SUBTLE_BG));
+        SetTextColor((HDC)wp, Theme_Color(C_TEXT));
+        return (LRESULT)Theme_Brush(Theme_Color(C_SUBTLE_BG));
 
     case WM_GETMINMAXINFO:
     {
@@ -674,17 +1023,9 @@ static LRESULT CALLBACK UiProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     {
         WORD id = LOWORD(wp);
         WORD code = HIWORD(wp);
-        WCHAR err[512];
         if (id >= IDC_STYLE_BASE && id < IDC_STYLE_BASE + STYLE_COUNT)
         {
-            int i;
-            g_app.style = id - IDC_STYLE_BASE;
-            g_app.selIndex = g_app.style * COLOR_COUNT + g_app.color;
-            for (i = 0; i < STYLE_COUNT; i++)
-                Theme_SetButtonChecked(GetDlgItem(hwnd, IDC_STYLE_BASE + i),
-                                       (i == g_app.style));
-            Grid_SetSelected(GetDlgItem(hwnd, IDC_GRID), g_app.selIndex);
-            UpdatePreview(hwnd);
+            SelectBuiltin(hwnd, (id - IDC_STYLE_BASE) * COLOR_COUNT + g_app.color);
             return 0;
         }
         switch (id)
@@ -692,16 +1033,9 @@ static LRESULT CALLBACK UiProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         case IDC_GRID:
         {
             int sel = Grid_GetSelected(GetDlgItem(hwnd, IDC_GRID));
-            int i;
             if (sel >= 0)
             {
-                g_app.style = sel / COLOR_COUNT;
-                g_app.color = sel % COLOR_COUNT;
-                g_app.selIndex = sel;
-                for (i = 0; i < STYLE_COUNT; i++)
-                    Theme_SetButtonChecked(GetDlgItem(hwnd, IDC_STYLE_BASE + i),
-                                           (i == g_app.style));
-                UpdatePreview(hwnd);
+                SelectBuiltin(hwnd, sel);
                 if (code == 1)
                     UI_ApplySelection();
             }
@@ -716,16 +1050,7 @@ static LRESULT CALLBACK UiProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             BrowseCustomIcon(hwnd);
             return 0;
         case IDC_BTN_ICON_CLEAR:
-            g_app.customIcon[0] = 0;
-            g_app.customSource[0] = 0;
-            g_app.iconIndex = 0;
-            g_app.iconCount = 0;
-            g_app.selIndex = g_app.style * COLOR_COUNT + g_app.color;
-            Grid_SetSelected(GetDlgItem(hwnd, IDC_GRID), g_app.selIndex);
-            UpdateIconPathLabel(hwnd);
-            UpdateIconIndexLabel(hwnd);
-            UpdatePreview(hwnd);
-            Config_Save();
+            ClearCustomIcon(hwnd);
             return 0;
         case IDC_BTN_ICON_PREV:
             StepCustomIcon(hwnd, -1);
@@ -734,48 +1059,20 @@ static LRESULT CALLBACK UiProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         case IDC_BTN_ICON_INDEX:
             StepCustomIcon(hwnd, 1);
             return 0;
+        case IDC_BTN_APPLY_TIP:
+            ApplyTipAction(hwnd);
+            return 0;
+        case IDC_BTN_CLEAR_TIP:
+            ClearTipAction(hwnd);
+            return 0;
         case IDC_BTN_APPLY:
             UI_ApplySelection();
             return 0;
         case IDC_BTN_RESET:
-            if (g_app.targetDir[0] == 0)
-                SetStatusKey(L_STATUS_NO_FOLDER);
-            else
-            {
-                if (!g_app.noElevate && !Shell_IsAdmin())
-                {
-                    WCHAR cmd[1024];
-                    wsprintfW(cmd, L"--reset --folder=\"%s\"", g_app.targetDir);
-                    if (ElevateGuiAction(cmd))
-                    {
-                        SetStatusKey(L_STATUS_RESET);
-                        return 0;
-                    }
-                }
-                if (Folder_Reset(g_app.targetDir, err, 256))
-                    SetStatusKey(L_STATUS_RESET);
-                else
-                    UI_SetStatus(err);
-            }
+            ResetIconAction(hwnd);
             return 0;
         case IDC_BTN_SHELL:
-            if (Shell_MenuInstalled())
-            {
-                if (Dlg_Message(hwnd, UI(L_APP_TITLE), UI(L_CONFIRM_UNINSTALL),
-                                DLG_QUESTION, DLG_YESNO) == IDYES)
-                {
-                    Shell_UninstallMenu(err, 512);
-                    SetStatusKey(L_STATUS_MENU_REMOVED);
-                    Theme_SetButtonText(GetDlgItem(hwnd, IDC_BTN_SHELL), UI(L_INSTALL_MENU));
-                }
-            }
-            else if (Shell_InstallMenu(err, 512))
-            {
-                SetStatusKey(L_STATUS_MENU_OK);
-                Theme_SetButtonText(GetDlgItem(hwnd, IDC_BTN_SHELL), UI(L_UNINSTALL_MENU));
-            }
-            else
-                Dlg_Message(hwnd, UI(L_ERR_TITLE), err, DLG_WARN, DLG_OK);
+            ToggleShellMenu(hwnd);
             return 0;
         case IDC_BTN_REFRESH:
             Shell_RefreshIcons();
