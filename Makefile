@@ -64,7 +64,7 @@ all: $(DLL) $(EXE)
 
 # Embed the XP/Vista shell extension DLL as an RCDATA resource so the
 # distributable is a single colorfolder.exe; --install extracts it on XP.
-$(EXE): $(SRCS) $(HDRS) $(RCS) $(ICOS) $(DLL) Makefile
+$(EXE): $(SRCS) $(HDRS) $(RCS) $(ICOS) app.manifest $(DLL) Makefile
 	@if not exist "$(OUTDIR)" mkdir "$(OUTDIR)"
 	@copy /Y $(RCS) $(OUTDIR)\main_embedded.rc >nul
 	@echo.>> $(OUTDIR)\main_embedded.rc
