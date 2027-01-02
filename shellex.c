@@ -1,9 +1,10 @@
 /* ColorFolder Explorer context-menu extension (IContextMenu / IShellExtInit).
- * No CRT, Windows XP compatible.
+ * No CRT.
  *
- * Windows XP cannot render static registry cascade menus (SubCommands was
- * introduced in Windows 7), so this DLL supplies the real submenu on XP/Vista.
- * Win7+ uses the HKLM SubCommands cascade directly and does not load this DLL.
+ * Windows 2000/XP/Vista cannot render static registry cascade menus
+ * (SubCommands was introduced in Windows 7), so this DLL supplies the real
+ * submenu on those systems. Win7+ uses the HKLM cascade directly and never
+ * loads this DLL. Built with CF_WIN2000 for x86; see main.h for OS support.
  */
 #define INITGUID
 #define COBJMACROS
@@ -17,6 +18,14 @@
 #include "lang.h"
 #include "icons.h"
 #include "shellext.h"
+
+#ifdef CF_WIN2000
+/* Windows 2000 rejects KEY_WOW64_64KEY with ERROR_ACCESS_DENIED; decide at
+ * runtime so one x86 DLL works on both Win2000 and XP+ x64. */
+#define CF_REG_64KEY (Util_IsWin2000() ? 0 : (REGSAM)KEY_WOW64_64KEY)
+#else
+#define CF_REG_64KEY KEY_WOW64_64KEY
+#endif
 
 /* Must match CF_CLSID_STR in shellext.h. */
 static const GUID CLSID_ColorFolderExt =
@@ -36,7 +45,8 @@ typedef struct
     WCHAR dir[MAX_PATH];
 } ShellExt;
 
-/* lang.c reads g_app.cfg.lang; define the single global instance here. */
+/* The extension links lang.c, which reads g_app.cfg.lang; each module
+ * supplies its own instance (main.c defines the one for colorfolder.exe). */
 App g_app;
 
 static BOOL SameGuid(REFIID a, REFIID b)
@@ -85,7 +95,7 @@ static IContextMenuVtbl s_cmVtbl =
   Cm_QueryContextMenu, Cm_InvokeCommand, Cm_GetCommandString };
 
 /* ----------------------------------------------------------------------- */
-/* GDI bitmaps for MIIM_BITMAP (XP menu icons)                              */
+/* GDI bitmaps for MIIM_BITMAP (Win2000/XP menu icons)                      */
 /* ----------------------------------------------------------------------- */
 
 static HBITMAP s_swatchBmp[CF_QUICK_COLOR_COUNT];
@@ -106,7 +116,7 @@ static HBITMAP IconToBmp(HICON hicon)
 }
 
 /* Load a 16x16 icon from an already-mapped colorfolder.exe and convert it with
- * GetIconInfo. XP's MIIM_BITMAP renders these reliably, whereas a raw
+ * GetIconInfo. Win2000/XP's MIIM_BITMAP renders these reliably, whereas a raw
  * CreateDIBSection bitmap is ignored even when 32bpp and bottom-up. */
 static HBITMAP LoadExeIconBmp(HMODULE mod, UINT resId)
 {
@@ -170,7 +180,7 @@ static void GetExePath(WCHAR *out, int len)
      * alongside InprocServer32 at registration time. */
     WcsCpy(sub, CF_CLASSES_CLSID_SUB L"\\InprocServer32");
     if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, sub,
-                      0, KEY_READ | KEY_WOW64_64KEY, &hk) == ERROR_SUCCESS ||
+                      0, KEY_READ | CF_REG_64KEY, &hk) == ERROR_SUCCESS ||
         RegOpenKeyExW(HKEY_LOCAL_MACHINE, sub,
                       0, KEY_READ, &hk) == ERROR_SUCCESS)
     {
@@ -526,15 +536,15 @@ HRESULT STDMETHODCALLTYPE DllCanUnloadNow(void)
     return g_locks == 0 ? S_OK : S_FALSE;
 }
 
-/* Write under HKLM\Software\Classes explicitly. On XP, HKCR is a merged
- * view whose write permissions can be ambiguous; HKLM is the authoritative
- * hive for machine-wide Shell extensions. KEY_WOW64_64KEY is rejected on
- * 32-bit XP, so fall back to the native registry view there. */
+/* Write under HKLM\Software\Classes explicitly. HKCR is a merged view whose
+ * write permissions can be ambiguous; HKLM is the authoritative hive for
+ * machine-wide Shell extensions. KEY_WOW64_64KEY is rejected on Win2000 and
+ * 32-bit XP, so CF_REG_64KEY / the native-view fallback cover those systems. */
 static HRESULT WriteClassKey(const WCHAR *sub, const WCHAR *value, const WCHAR *data)
 {
     HKEY hk;
     LONG rc = RegCreateKeyExW(HKEY_LOCAL_MACHINE, sub, 0, NULL, 0,
-                              KEY_WRITE | KEY_WOW64_64KEY, NULL, &hk, NULL);
+                              KEY_WRITE | CF_REG_64KEY, NULL, &hk, NULL);
     if (rc == ERROR_INVALID_PARAMETER || rc == ERROR_INVALID_FLAGS)
         rc = RegCreateKeyExW(HKEY_LOCAL_MACHINE, sub, 0, NULL, 0,
                              KEY_WRITE, NULL, &hk, NULL);

@@ -3,10 +3,11 @@
  *
  * Win7+ uses an HKLM static cascade menu (the same hive as Folcolor) because
  * Windows 11's new context menu does not expand HKCU legacy cascade menus.
- * XP/Vista cannot render static cascades, so they register the embedded
- * IContextMenu extension DLL instead (see shellex.c).
+ * Win2000/XP/Vista cannot render static cascades, so they register the
+ * embedded IContextMenu extension DLL instead (see shellex.c).
  *
- * Install / uninstall auto-elevates via ShellExecuteEx("runas") when needed.
+ * Install / uninstall auto-elevates via ShellExecuteEx("runas") on XP+ when
+ * needed; Win2000 has no UAC and requires an administrator login.
  */
 #include "main.h"
 #include "shell.h"
@@ -20,14 +21,22 @@
 
 #define MENU_SHELL L"Software\\Classes\\Directory\\shell"
 #define MENU_ROOT  MENU_SHELL L"\\ColorFolder"
+#ifdef CF_WIN2000
+/* Windows 2000 has no WOW64: KEY_WOW64_64KEY (0x0100) is not a valid access
+ * bit there and makes RegCreateKeyExW fail with ERROR_ACCESS_DENIED instead
+ * of ERROR_INVALID_PARAMETER. Decide at runtime so one x86 binary works on
+ * both Win2000 (no flag) and XP+ x64 (64-bit registry view). */
+#define REG_64KEY  (Util_IsWin2000() ? 0 : (REGSAM)KEY_WOW64_64KEY)
+#else
 #define REG_64KEY  KEY_WOW64_64KEY
+#endif
 /* EXPCMDFLAGS: ECF_SEPARATORBEFORE draws one separator above the item. */
 #define ECF_SEP_BEFORE 0x20
 
 static DWORD g_lastRegErr = ERROR_SUCCESS;
 
 /* ----------------------------------------------------------------------- */
-/* Registry helpers (XP 32-bit rejects KEY_WOW64_64KEY -> native view)       */
+/* Registry helpers (WOW64 flag handled per OS; errors fall back to native) */
 /* ----------------------------------------------------------------------- */
 
 static LONG OpenShellKey(HKEY parent, const WCHAR *sub, REGSAM access,
@@ -96,7 +105,7 @@ static BOOL RegKeyExists(HKEY parent, const WCHAR *sub)
 /* OS version and privilege helpers                                         */
 /* ----------------------------------------------------------------------- */
 
-/* Reliable XP+ administrator check: write access to a shell key can be
+/* Reliable administrator check: write access to a shell key can be
  * granted to standard users (or redirected by WOW64), so check the token. */
 static BOOL IsAdmin(void)
 {
@@ -107,7 +116,53 @@ static BOOL IsAdmin(void)
                                  DOMAIN_ALIAS_RID_ADMINS,
                                  0, 0, 0, 0, 0, 0, &sid))
     {
+#ifdef CF_WIN2000
+        /* Resolve CheckTokenMembership dynamically: it is missing on Win2000,
+         * so fall back to inspecting the process token's group SIDs there. */
+        typedef BOOL (WINAPI *PFN_CheckTokenMembership)(HANDLE, PSID, PBOOL);
+        HMODULE advapi = GetModuleHandleW(L"advapi32.dll");
+        PFN_CheckTokenMembership fn = (advapi != NULL)
+            ? (PFN_CheckTokenMembership)GetProcAddress(advapi, "CheckTokenMembership")
+            : NULL;
+        if (fn != NULL)
+        {
+            fn(NULL, sid, &admin);
+        }
+        else
+        {
+            HANDLE token = NULL;
+            if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token))
+            {
+                DWORD len = 0;
+                GetTokenInformation(token, TokenGroups, NULL, 0, &len);
+                if (len > 0)
+                {
+                    BYTE *buf = (BYTE *)HeapAlloc(GetProcessHeap(), 0, len);
+                    if (buf != NULL)
+                    {
+                        if (GetTokenInformation(token, TokenGroups, buf, len, &len))
+                        {
+                            TOKEN_GROUPS *groups = (TOKEN_GROUPS *)buf;
+                            DWORD i;
+                            for (i = 0; i < groups->GroupCount; i++)
+                            {
+                                if ((groups->Groups[i].Attributes & SE_GROUP_ENABLED) &&
+                                    EqualSid(groups->Groups[i].Sid, sid))
+                                {
+                                    admin = TRUE;
+                                    break;
+                                }
+                            }
+                        }
+                        HeapFree(GetProcessHeap(), 0, buf);
+                    }
+                }
+                CloseHandle(token);
+            }
+        }
+#else
         CheckTokenMembership(NULL, sid, &admin);
+#endif
         FreeSid(sid);
     }
     return admin;
@@ -125,7 +180,13 @@ BOOL Shell_RunElevatedArgs(const WCHAR *args)
     WCHAR exe[MAX_PATH], params[2048];
     SHELLEXECUTEINFOW sei;
     DWORD wait;
-    DWORD n = GetModuleFileNameW(NULL, exe, MAX_PATH);
+    DWORD n;
+#ifdef CF_WIN2000
+    /* Win2000 has neither UAC nor the "runas" verb; continue with the
+     * current token and let the actual operation report an access error. */
+    if (Util_IsWin2000()) return FALSE;
+#endif
+    n = GetModuleFileNameW(NULL, exe, MAX_PATH);
     if (n == 0 || n >= MAX_PATH || args == NULL) return FALSE;
     wsprintfW(params, L"%s --no-elevate", args);
     ZeroStruct(&sei, sizeof(sei));
@@ -157,8 +218,8 @@ static BOOL RunElevated(const WCHAR *arg)
 /* Win7+ static cascade menu                                                */
 /* ----------------------------------------------------------------------- */
 
-/* Vista+ Explorer reads MUIVerb (Folcolor uses MUIVerb only); XP reads the
- * default value. Write only the one each OS needs to match Folcolor exactly. */
+/* Vista+ Explorer reads MUIVerb (Folcolor uses MUIVerb only); Win2000/XP
+ * read the default value. Write only the one each OS needs. */
 static BOOL SetMenuLabel(const WCHAR *sub, const WCHAR *label, const WCHAR *icon)
 {
     if (Util_IsVistaPlus())
@@ -237,13 +298,16 @@ fail:
 }
 
 /* ----------------------------------------------------------------------- */
-/* XP / Vista COM extension deployment                                      */
-/* ----------------------------------------------------------------------- */
+/* Win2000 / XP / Vista COM extension deployment                            */
+/* The IContextMenu handler is embedded in colorfolder.exe as RCDATA, so the
+ * distributable is a single file. --install extracts it to
+ * %APPDATA%\ColorFolder only on these systems (Win7+ uses HKLM SubCommands).
+ * ----------------------------------------------------------------------- */
 
-/* XP caches its ShellEx context-menu handler list in explorer.exe; a new
- * handler is not shown until Explorer restarts. Vista+ picks it up from
- * SHChangeNotify(SHCNE_ASSOCCHANGED), so only do this on XP/2000/2003. */
-static void RestartExplorerXP(void)
+/* Win2000/XP cache their ShellEx context-menu handler list in explorer.exe;
+ * a new handler is not shown until Explorer restarts. Vista+ picks it up from
+ * SHChangeNotify(SHCNE_ASSOCCHANGED), so only restart on Win2000/XP/2003. */
+static void RestartExplorerLegacy(void)
 {
     HWND tray = FindWindowW(L"Shell_TrayWnd", NULL);
     DWORD pid = 0;
@@ -270,14 +334,13 @@ static void RestartExplorerXP(void)
 static void NotifyMenuChanged(void)
 {
     if (!Util_IsVistaPlus())
-        RestartExplorerXP();
+        RestartExplorerLegacy();
     else
         SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, NULL, NULL);
 }
 
-/* The XP/Vista IContextMenu handler is embedded in colorfolder.exe as
- * RCDATA, so there is only one file to distribute. On XP/Vista --install
- * extracts it to %APPDATA%\ColorFolder and registers it in-process. */
+/* Extracted DLL location: %APPDATA%\ColorFolder, with the exe directory as
+ * a fallback when the profile path cannot be resolved. */
 static void ShellExtPath(WCHAR *out, int len)
 {
     WCHAR appdata[MAX_PATH], dir[MAX_PATH], exe[MAX_PATH];
@@ -406,7 +469,7 @@ static BOOL InstallShellExt(WCHAR *err, int errLen)
 }
 
 /* Call the registered handler's DllUnregisterServer before deleting its
- * CLSID key on XP/Vista. On Win7+ there is no registered CLSID, so no-op. */
+ * CLSID key on Win2000/XP/Vista. On Win7+ there is no CLSID, so no-op. */
 static void UnloadShellExt(void)
 {
     WCHAR dll[MAX_PATH], sub[384];
@@ -429,10 +492,10 @@ static void UnloadShellExt(void)
     FreeLibrary(h);
 }
 
-/* Delete the DLL extracted by --install on XP/Vista, including the
- * side-by-side _new variant. On XP, NotifyMenuChanged restarts Explorer and
- * releases the old mapping first; on Vista+ Explorer may still hold it, so
- * removal is best-effort. */
+/* Delete the DLL extracted by --install on Win2000/XP/Vista, including the
+ * side-by-side _new variant. On Win2000/XP, NotifyMenuChanged restarts
+ * Explorer and releases the old mapping first; on Vista+ Explorer may still
+ * hold it, so removal is best-effort. */
 static void DeleteExtractedShellExt(void)
 {
     WCHAR appdata[MAX_PATH], dir[MAX_PATH], path[MAX_PATH];
@@ -476,7 +539,7 @@ static void CleanLegacyMenuKeys(void)
     SHDeleteKeyW(HKEY_CLASSES_ROOT, CF_HANDLER_SUB);
     SHDeleteKeyW(HKEY_CLASSES_ROOT, CF_CLSID_SUB);
 
-    /* XP/Vista flat verb keys (and any HKCU leftovers). */
+    /* Win2000/XP/Vista flat verb keys (and any HKCU leftovers). */
     for (c = 0; c < CF_QUICK_COLOR_COUNT; c++)
     {
         wsprintfW(sub, MENU_SHELL L"\\ColorFolderC%02d", c);

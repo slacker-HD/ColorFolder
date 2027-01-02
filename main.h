@@ -7,6 +7,19 @@
 #include "resource.h"
 #include "icons.h"
 
+/* OS support contract (defined by Makefile, x86 builds only):
+ *
+ *   x86  + CF_WIN2000 : Windows 2000 through Windows 11
+ *   x64  (no macro)   : Windows XP x64 through Windows 11
+ *
+ * The x86 binary must load on Win2000, so it has no static imports of XP+
+ * APIs (CommandLineToArgvW, CheckTokenMembership) and its PE header is
+ * patched to 5.00. Because the same binary also runs on XP~Win11, the few
+ * Win2000-specific behaviors are gated at compile time to keep x64 clean
+ * and selected at runtime via Util_IsWin2000() so XP+ keeps full features.
+ * Do not use CF_WIN2000 to disable functionality on x86 XP+.
+ */
+
 #define APP_TITLE     L"ColorFolder"
 #define APP_HOMEPAGE  L"https://www.hudi.site"
 #define APP_CLASS     L"ColorFolderMain"

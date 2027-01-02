@@ -1,6 +1,4 @@
-/* Modern custom-drawn message dialog and shared modal helpers.
- * No CRT, Windows XP compatible.
- */
+/* Modern custom-drawn message dialog and shared modal helpers. No CRT. */
 #include "main.h"
 #include "dlg.h"
 #include "theme.h"

@@ -1,5 +1,5 @@
 /* Modern custom-drawn About dialog with standard Windows title bar
- * and homepage link. No CRT, Windows XP compatible.
+ * and homepage link. No CRT.
  */
 #include "main.h"
 #include "about.h"

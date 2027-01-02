@@ -1,5 +1,5 @@
 /* ColorFolder modern theme: Fluent-style GDI drawing and custom buttons.
- * No CRT, Windows XP compatible.
+ * No CRT.
  */
 #include "main.h"
 #include "theme.h"
@@ -154,11 +154,40 @@ HFONT Theme_Font(int pt, int bold)
     slot = &s_fonts[idx][bold ? 1 : 0];
     if (*slot == NULL)
     {
-        *slot = CreateFontW(-MulDiv(pt, Theme_Dpi(), 72), 0, 0, 0,
-                            bold ? FW_SEMIBOLD : FW_NORMAL,
-                            0, 0, 0, DEFAULT_CHARSET, OUT_TT_PRECIS,
-                            CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
-                            DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+#ifdef CF_WIN2000
+        if (Util_IsWin2000())
+        {
+            /* Windows 2000 has neither Segoe UI nor ClearType. Requesting a
+             * missing TrueType face falls back to a serif font, so take the
+             * system's own UI font with the pre-Vista struct size it accepts. */
+            NONCLIENTMETRICS ncm;
+            ZeroStruct(&ncm, sizeof(ncm));
+            ncm.cbSize = sizeof(NONCLIENTMETRICS) - sizeof(ncm.iPaddedBorderWidth);
+            if (SystemParametersInfoW(SPI_GETNONCLIENTMETRICS,
+                                      ncm.cbSize, &ncm, 0))
+            {
+                LOGFONTW lf = ncm.lfMenuFont;
+                lf.lfHeight = -MulDiv(pt, Theme_Dpi(), 72);
+                lf.lfWeight = bold ? FW_BOLD : FW_NORMAL;
+                lf.lfQuality = DEFAULT_QUALITY;
+                *slot = CreateFontIndirectW(&lf);
+            }
+            if (*slot == NULL)
+                *slot = CreateFontW(-MulDiv(pt, Theme_Dpi(), 72), 0, 0, 0,
+                                    bold ? FW_BOLD : FW_NORMAL,
+                                    0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                                    CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY,
+                                    DEFAULT_PITCH | FF_SWISS, L"MS Sans Serif");
+        }
+        else
+#endif
+        {
+            *slot = CreateFontW(-MulDiv(pt, Theme_Dpi(), 72), 0, 0, 0,
+                                bold ? FW_SEMIBOLD : FW_NORMAL,
+                                0, 0, 0, DEFAULT_CHARSET, OUT_TT_PRECIS,
+                                CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                                DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+        }
         if (*slot == NULL)
             *slot = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
     }

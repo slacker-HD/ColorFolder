@@ -1,5 +1,5 @@
 /* ColorFolder - program entry, CLI dispatch, main window and message loop.
- * Custom EntryPoint bypasses the CRT. Windows XP compatible.
+ * Custom EntryPoint bypasses the CRT.
  */
 #include "main.h"
 #include <commctrl.h>
@@ -340,6 +340,37 @@ static const WCHAR *SkipExeArg(const WCHAR *p)
     return p;
 }
 
+#ifdef CF_WIN2000
+/* Windows 2000 ships shell32 5.0, which does not export CommandLineToArgvW
+ * (added in XP's shell32 6.0). Parse the command line into a static buffer
+ * so the x86 build has no XP-only import at all. */
+#define CF_MAX_ARGV 64
+static LPWSTR g_argv[CF_MAX_ARGV];
+static WCHAR g_argvBuf[4096];
+
+static int ParseCommandLineArgv(LPWSTR *out, int max, WCHAR *buf, int bufLen)
+{
+    const WCHAR *p = GetCommandLineW();
+    int argc = 0, pos = 0, inQuotes = 0;
+    while (*p != 0 && argc < max)
+    {
+        while (*p == L' ' || *p == L'\t') p++;
+        if (*p == 0) break;
+        out[argc++] = buf + pos;
+        while (*p != 0)
+        {
+            if (!inQuotes && (*p == L' ' || *p == L'\t')) break;
+            if (*p == L'"') { inQuotes = !inQuotes; p++; continue; }
+            if (pos >= bufLen - 2) break;
+            buf[pos++] = *p++;
+        }
+        if (pos >= bufLen - 1) break;
+        buf[pos++] = 0;
+    }
+    return argc;
+}
+#endif
+
 int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrev, LPSTR cmd, int show)
 {
     MSG msg;
@@ -356,9 +387,16 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrev, LPSTR cmd, int show)
     Config_Init();
     Config_Load();
 
+#ifdef CF_WIN2000
+    argc = ParseCommandLineArgv(g_argv, CF_MAX_ARGV, g_argvBuf, 4096);
+    argv = g_argv;
+#else
     argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+#endif
     ParseCli(argv, argc, &args);
+#ifndef CF_WIN2000
     if (argv != NULL) LocalFree(argv);
+#endif
     g_app.noElevate = args.noElevate;
     g_app.iconIndex = args.iconIndex;
 

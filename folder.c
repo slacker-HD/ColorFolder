@@ -1,5 +1,5 @@
 /* Folder customization core: desktop.ini icon / hover-tip settings,
- * custom icon export and Explorer refresh. No CRT, Windows XP through 11.
+ * custom icon export and Explorer refresh. No CRT.
  */
 #include "main.h"
 #include "folder.h"
@@ -244,9 +244,8 @@ static void EnsureValidIni(const WCHAR *dir, const WCHAR *ini, BOOL wasSystem)
     }
 }
 
-/* Vista+ Explorer reads IconResource ("path,index") and applies it right
- * away; IconFile/IconIndex is the legacy XP pair. Folcolor writes only
- * IconResource on modern Windows. We write both so XP and Vista+ both work. */
+/* Vista+ Explorer reads IconResource ("path,index"); IconFile/IconIndex is
+ * the Win2000/XP pair. We write both so every supported OS works. */
 static void MakeIconResource(const WCHAR *iconFile, int index, WCHAR *out, int outLen)
 {
     int n = WcsLen(iconFile);
@@ -305,7 +304,8 @@ BOOL Folder_GetIcon(const WCHAR *dir, WCHAR *iconFile, int len, int *index)
  * right away. Writing desktop.ini directly via WritePrivateProfileString
  * leaves that cache stale until Explorer's background rescans catch up,
  * which is why icon changes looked delayed. Ordinal is resolved dynamically
- * so Windows XP (which has a different struct layout) keeps working. */
+ * so Win2000/XP (which lack this ordinal / use a different struct layout)
+ * keep working. */
 #define CF_FCS_FORCEWRITE 0x00000002
 #define CF_FCSM_INFOTIP   0x00000004
 #define CF_FCSM_ICONFILE  0x00000010
@@ -572,7 +572,7 @@ static void Put32(BYTE **p, DWORD v)
     *p += 4;
 }
 
-/* Serialize an HICON as a standalone 32bpp BMP .ico file (XP+ compatible).
+/* Serialize an HICON as a standalone 32bpp BMP .ico file (Win2000+ compatible).
  * This lets us store only the icon extracted from an .exe/.dll instead of
  * copying the entire multi-hundred-MB executable into custom\.
  *
@@ -685,7 +685,7 @@ static BOOL SaveIconAsIco(HICON hicon, const WCHAR *path)
 
     if (hasAlpha)
     {
-        /* 32bpp icon with real alpha: AND mask for XP, alpha for Vista+. */
+        /* 32bpp icon with real alpha: AND mask for Win2000/XP, alpha for Vista+. */
         ZeroStruct(andBits, andSize);
         for (y = 0; y < h; y++)
         {
@@ -701,7 +701,7 @@ static BOOL SaveIconAsIco(HICON hicon, const WCHAR *path)
     else
     {
         /* Legacy icon: transparency comes from the AND mask, not alpha.
-         * Synthesize alpha so both XP (AND mask) and Vista+ (alpha) agree. */
+         * Synthesize alpha so Win2000/XP (AND mask) and Vista+ (alpha) agree. */
         for (y = 0; y < h; y++)
         {
             BYTE *row = xorBits + y * w * 4;

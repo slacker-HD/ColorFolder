@@ -18,11 +18,39 @@ static DWORD OsVersion(void)
         ? (PFN_RtlGetVersion)GetProcAddress(ntdll, "RtlGetVersion") : NULL;
     ZeroStruct(&vi, sizeof(vi));
     vi.dwOSVersionInfoSize = sizeof(vi);
-    cached = (fn != NULL && fn(&vi) >= 0)
-        ? ((DWORD)vi.dwMajorVersion << 16) | vi.dwMinorVersion
-        : (10u << 16);  /* unknown OS: assume modern Windows */
+    if (fn != NULL && fn(&vi) >= 0)
+        cached = ((DWORD)vi.dwMajorVersion << 16) | vi.dwMinorVersion;
+    else
+    {
+#ifdef CF_WIN2000
+        /* RtlGetVersion is NT5.0+; GetVersionExW covers older/odd shells. */
+        OSVERSIONINFOW ovi;
+#pragma warning(push)
+#pragma warning(disable:4996)  /* deprecated on Vista+, needed as a fallback */
+        ZeroStruct(&ovi, sizeof(ovi));
+        ovi.dwOSVersionInfoSize = sizeof(ovi);
+        cached = GetVersionExW(&ovi)
+            ? ((DWORD)ovi.dwMajorVersion << 16) | ovi.dwMinorVersion
+            : (10u << 16);  /* unknown OS: assume modern Windows */
+#pragma warning(pop)
+#else
+        cached = (10u << 16);  /* unknown OS: assume modern Windows */
+#endif
+    }
     return cached;
 }
+
+#ifdef CF_WIN2000
+/* True only on Windows 2000 (NT 5.0) and earlier. Used at runtime by the
+ * unified x86 build so XP+ keeps every modern feature while Win2000 gets
+ * its compatible code paths. x64 never includes this. */
+BOOL Util_IsWin2000(void)
+{
+    DWORD v = OsVersion();
+    DWORD major = v >> 16;
+    return major < 5 || (major == 5 && (v & 0xffff) == 0);
+}
+#endif
 
 BOOL Util_IsVistaPlus(void)
 {

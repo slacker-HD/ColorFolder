@@ -1,6 +1,6 @@
-/* Shared constants for HKLM menu registration and the XP/Vista COM handler.
- * Kept in one place so the command IDs and CLSID cannot drift between
- * colorfolder.exe and the embedded colorfolder_shell.dll. */
+/* Shared constants for HKLM menu registration and the Win2000/XP/Vista
+ * COM handler. Kept in one place so the command IDs and CLSID cannot drift
+ * between colorfolder.exe and the embedded colorfolder_shell.dll. */
 #ifndef SHELLEXT_H
 #define SHELLEXT_H
 

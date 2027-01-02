@@ -1,5 +1,5 @@
 /* ColorFolder modern theme: Fluent-style drawing and custom controls.
- * No CRT, Windows XP compatible.
+ * No CRT.
  */
 #ifndef THEME_H
 #define THEME_H

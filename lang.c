@@ -88,13 +88,13 @@ static const WCHAR *g_zh[L_COUNT] = {
     L"彩色文件夹与自定义图标",
     L"点击选择目标文件夹...",
     L"未选择（使用内置图标）",
-    L"无法请求管理员权限：请从资源管理器直接双击运行本程序，或在管理员终端执行 --install",
-    L"无法请求管理员权限：请从资源管理器直接双击运行本程序，或在管理员终端执行 --uninstall",
+    L"没有管理员权限，无法安装右键菜单：请以管理员身份运行本程序，或在管理员终端执行 --install",
+    L"没有管理员权限，无法卸载右键菜单：请以管理员身份运行本程序，或在管理员终端执行 --uninstall",
     L"写入注册表失败（错误 %lu）",
     L"删除注册表项失败",
-    L"释放内嵌 XP 二级菜单扩展失败（%s）",
-    L"加载 XP 二级菜单扩展失败（%s，错误 %lu）",
-    L"注册 XP 二级菜单失败（HRESULT 0x%08lX）",
+    L"释放内嵌右键菜单扩展失败（%s）",
+    L"加载右键菜单扩展失败（%s，错误 %lu）",
+    L"注册右键菜单扩展失败（错误 0x%08lX）",
     L"图标序号：",
     L"找不到该图标序号（共 %d 个图标）",
     L"悬停提示：",
@@ -103,7 +103,8 @@ static const WCHAR *g_zh[L_COUNT] = {
     L"清除提示",
     L"已设置文件夹提示文字。",
     L"已清除文件夹提示文字。",
-    L"悬停提示没有变化。"
+    L"悬停提示没有变化。",
+    L"请拖入文件夹或图标文件（.ico / .exe / .dll）。"
 };
 
 static const WCHAR *g_en[L_COUNT] = {
@@ -167,13 +168,13 @@ static const WCHAR *g_en[L_COUNT] = {
     L"Colored folders & custom icons",
     L"Click to select a target folder...",
     L"None (built-in icon)",
-    L"Failed to request administrator privileges: run this program directly from Explorer, or execute --install in an elevated terminal",
-    L"Failed to request administrator privileges: run this program directly from Explorer, or execute --uninstall in an elevated terminal",
+    L"Administrator rights required to install the context menu: run this program as an administrator, or execute --install in an elevated terminal",
+    L"Administrator rights required to uninstall the context menu: run this program as an administrator, or execute --uninstall in an elevated terminal",
     L"Registry write failed (error %lu)",
     L"Registry delete failed",
-    L"Failed to extract embedded XP submenu extension (%s)",
-    L"Failed to load XP submenu extension (%s, error %lu)",
-    L"Failed to register XP submenu (HRESULT 0x%08lX)",
+    L"Failed to extract embedded context menu extension (%s)",
+    L"Failed to load context menu extension (%s, error %lu)",
+    L"Failed to register context menu extension (error 0x%08lX)",
     L"Icon index:",
     L"Icon index not found (%d icon(s) available)",
     L"Hover tip:",
@@ -182,7 +183,8 @@ static const WCHAR *g_en[L_COUNT] = {
     L"Clear tip",
     L"Folder hover tip set.",
     L"Folder hover tip cleared.",
-    L"Hover tip unchanged."
+    L"Hover tip unchanged.",
+    L"Drop a folder or icon file (.ico / .exe / .dll)."
 };
 
 const WCHAR *LangText(LangKey key)

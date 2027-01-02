@@ -9,7 +9,7 @@
 #define IDI_APP             1
 #define IDI_FOLDER_FIRST    2
 
-/* Embedded XP/Vista shell extension (RCDATA) */
+/* Embedded Win2000/XP/Vista shell extension (RCDATA) */
 #define IDR_SHELLEXT        200
 
 /* Main UI controls */

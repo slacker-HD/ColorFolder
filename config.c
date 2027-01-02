@@ -20,9 +20,7 @@ static void BuildPath(void)
 void Config_Init(void)
 {
     ZeroStruct(&g_app.cfg, sizeof(g_app.cfg));
-    g_app.cfg.lang = 0;
     g_app.cfg.lastIndex = 7;   /* Classic / Blue */
-    g_app.cfg.shellInstalled = FALSE;
     BuildPath();
 }
 
@@ -47,8 +45,8 @@ void Config_Load(void)
     g_app.cfg.shellInstalled = (GetInt(L"ShellInstalled", 0) != 0);
 }
 
-/* Write via a temp file and replace atomically; also purge legacy custom-icon
- * keys left by older builds. */
+/* Write the current keys and purge legacy custom-icon keys left by older
+ * builds so custom icons remain session-only. */
 static void SaveTo(const WCHAR *path)
 {
     PutInt(path, L"Language", g_app.cfg.lang);
@@ -59,6 +57,8 @@ static void SaveTo(const WCHAR *path)
     WritePrivateProfileStringW(INI_SECTION, L"CustomIconIndex", NULL, path);
 }
 
+/* Write via a temp file and replace atomically; fall back to a direct write
+ * if the replace is blocked. */
 void Config_Save(void)
 {
     DeleteFileW(g_iniTmpPath);

@@ -1,6 +1,4 @@
-/* Modern custom-drawn dialogs (message box, about box).
- * No CRT, Windows XP compatible.
- */
+/* Modern custom-drawn dialogs (message box, about box). No CRT. */
 #ifndef DLG_H
 #define DLG_H
 

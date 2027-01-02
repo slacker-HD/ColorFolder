@@ -4,7 +4,7 @@
 
 #include <windows.h>
 
-/* Keep zh-CN and en-US tables in lang.c in the same order as this enum. */
+/* Keep the g_zh and g_en tables in lang.c in the same order as this enum. */
 typedef enum
 {
     /* Main UI labels and buttons */
@@ -77,6 +77,9 @@ typedef enum
     L_STATUS_INFOTIP,
     L_STATUS_INFOTIP_CLEARED,
     L_STATUS_TIP_UNCHANGED,
+
+    /* Drag & drop */
+    L_STATUS_DROP_INVALID,
     L_COUNT
 } LangKey;
 
